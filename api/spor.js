@@ -1,20 +1,39 @@
 // Vercel serverless function: /api/track?nummer=XXXX
-// Sett TRACKING_API i Vercel (Environment Variables), f.eks.
-//   https://helthjem.no/api/v1/tracking/{nr}
-// Finn riktig URL i nettleserens Nettverk-fane på helthjem.no/sporing.
+// Henter sporing fra Helthjems GraphQL-endepunkt (uoffisielt, kan endre seg).
 
-const DEFAULT_API = 'https://helthjem.no/api/v1/tracking/{nr}';
+const GRAPHQL_URL = process.env.TRACKING_API || 'https://services.helthjem.no/graphql';
 
-const pick = (o, keys) => {
-  for (const k of keys) if (o && o[k] != null && o[k] !== '') return o[k];
-  return '';
-};
+const QUERY = `query GetTracking($parcelReference: String!) {
+  getParcelTrackingDetails(parcelReference: $parcelReference) {
+    parcelReference
+    estimatedDelivery { message { content description } reason }
+    events { createdAt location message { content description } }
+    noticeData { message title }
+    servicePoint { name postalArea }
+    shop { name }
+    status
+    statusProgressStep
+  }
+}`;
+
+function fmtTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return iso || '';
+  return d.toLocaleString('nb-NO', {
+    timeZone: 'Europe/Oslo',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 function normalizeEvent(e) {
   return {
-    time: pick(e, ['displayTime', 'time', 'timestamp', 'dateTime', 'date']),
-    description: pick(e, ['description', 'status', 'text', 'eventDescription']),
-    city: pick(e, ['city', 'location', 'place', 'postalPlace']),
+    time: fmtTime(e.createdAt),
+    ts: e.createdAt ? Date.parse(e.createdAt) || 0 : 0,
+    description: e.message?.content || e.message?.description || '',
+    city: e.location || '',
   };
 }
 
@@ -24,35 +43,58 @@ export default async function handler(req, res) {
     return res.status(400).json({ ok: false, error: 'Ugyldig sporingsnummer' });
   }
 
-  const url = (process.env.TRACKING_API || DEFAULT_API).replace('{nr}', encodeURIComponent(nr));
-
   try {
-    const r = await fetch(url, {
+    const r = await fetch(GRAPHQL_URL, {
+      method: 'POST',
       signal: AbortSignal.timeout(8000),
       headers: {
+        'Content-Type': 'application/json',
         Accept: 'application/json',
-        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+        Origin: 'https://www.helthjem.no',
+        Referer: `https://www.helthjem.no/sporing/${encodeURIComponent(nr)}`,
+        'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
       },
+      body: JSON.stringify({
+        operationName: 'GetTracking',
+        query: QUERY,
+        variables: { parcelReference: nr },
+      }),
     });
 
     if (!r.ok) {
-      return res.status(200).json({ ok: false, error: `Fant ikke pakken (${r.status})` });
+      return res.status(200).json({ ok: false, error: `Helthjem svarte med feil (HTTP ${r.status})` });
     }
 
-    const data = await r.json();
-    const events = (data.events || data.history || []).map(normalizeEvent);
+    const json = await r.json();
+    const d = json?.data?.getParcelTrackingDetails;
+
+    if (!d) {
+      const msg = json?.errors?.[0]?.message;
+      return res.status(200).json({
+        ok: false,
+        error: msg ? `Helthjem: ${msg}` : 'Fant ikke pakken hos Helthjem',
+      });
+    }
+
     // Nyeste først
-    const latest = data.latestEvent ? normalizeEvent(data.latestEvent) : events[0] || {};
-    const status = latest.description || 'Ingen status ennå';
+    const events = (d.events || []).map(normalizeEvent).sort((a, b) => b.ts - a.ts);
+    const latest = events[0] || {};
+    const eta = d.estimatedDelivery?.message?.content;
+    const status = latest.description || d.status || 'Ingen status ennå';
+
+    const delivered = /levert|delivered|hentet|utlevert|picked.?up/i.test(`${d.status || ''} ${latest.description || ''}`);
 
     res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=120');
     return res.status(200).json({
       ok: true,
       status,
-      city: latest.city,
-      time: latest.time,
-      delivered: /levert|delivered|hentet/i.test(status),
-      events,
+      city: latest.city || d.servicePoint?.name || '',
+      time: latest.time || '',
+      delivered,
+      shop: d.shop?.name || '',
+      eta: eta || '',
+      events: events.map(({ ts, ...e }) => e),
     });
   } catch (err) {
     return res.status(200).json({
