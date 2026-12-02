@@ -1,33 +1,63 @@
+// Vercel serverless function: /api/track?nummer=XXXX
+// Sett TRACKING_API i Vercel (Environment Variables), f.eks.
+//   https://helthjem.no/api/v1/tracking/{nr}
+// Finn riktig URL i nettleserens Nettverk-fane på helthjem.no/sporing.
+
+const DEFAULT_API = 'https://helthjem.no/api/v1/tracking/{nr}';
+
+const pick = (o, keys) => {
+  for (const k of keys) if (o && o[k] != null && o[k] !== '') return o[k];
+  return '';
+};
+
+function normalizeEvent(e) {
+  return {
+    time: pick(e, ['displayTime', 'time', 'timestamp', 'dateTime', 'date']),
+    description: pick(e, ['description', 'status', 'text', 'eventDescription']),
+    city: pick(e, ['city', 'location', 'place', 'postalPlace']),
+  };
+}
+
 export default async function handler(req, res) {
-    const { nummer } = req.query;
-    if (!nummer) return res.status(400).json({ error: "Mangler nummer" });
+  const nr = String(req.query.nummer || '').trim();
+  if (!/^[A-Za-z0-9-]{6,40}$/.test(nr)) {
+    return res.status(400).json({ ok: false, error: 'Ugyldig sporingsnummer' });
+  }
 
-    try {
-        // Vi bruker en alternativ rute som HeltHjem bruker for sine egne interne systemer
-        const url = `https://helthjem.no/api/v1/tracking/${nummer}`;
-        
-        const response = await fetch(url, {
-            headers: {
-                'Accept': 'application/json',
-                'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 14_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.1.2 Mobile/15E148 Safari/604.1'
-            }
-        });
+  const url = (process.env.TRACKING_API || DEFAULT_API).replace('{nr}', encodeURIComponent(nr));
 
-        if (!response.ok) {
-            return res.status(200).json({ status: "Venter på informasjon...", events: [] });
-        }
+  try {
+    const r = await fetch(url, {
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+      },
+    });
 
-        const data = await response.json();
-        
-        // Vi sender tilbake både hovedstatus og alle hendelsene (historikken)
-        res.status(200).json({ 
-            status: data.latestEvent?.description || "Ingen status",
-            city: data.latestEvent?.city || "",
-            time: data.latestEvent?.displayTime || "",
-            events: data.events || [] // Dette er "kopien" av tidslinjen deres
-        });
-
-    } catch (error) {
-        res.status(500).json({ error: "Tjenesten er midlertidig utilgjengelig" });
+    if (!r.ok) {
+      return res.status(200).json({ ok: false, error: `Fant ikke pakken (${r.status})` });
     }
+
+    const data = await r.json();
+    const events = (data.events || data.history || []).map(normalizeEvent);
+    // Nyeste først
+    const latest = data.latestEvent ? normalizeEvent(data.latestEvent) : events[0] || {};
+    const status = latest.description || 'Ingen status ennå';
+
+    res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=120');
+    return res.status(200).json({
+      ok: true,
+      status,
+      city: latest.city,
+      time: latest.time,
+      delivered: /levert|delivered|hentet/i.test(status),
+      events,
+    });
+  } catch (err) {
+    return res.status(200).json({
+      ok: false,
+      error: err.name === 'TimeoutError' ? 'Helthjem svarte ikke i tide' : 'Tjenesten er midlertidig utilgjengelig',
+    });
+  }
 }
