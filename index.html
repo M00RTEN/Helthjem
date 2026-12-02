@@ -145,8 +145,12 @@ function render() {
 async function refresh(p) {
   try {
     const r = await fetch('/api/track?nummer=' + encodeURIComponent(p.nr));
-    const d = await r.json();
     p.checked = Date.now();
+    if (!(r.headers.get('content-type') || '').includes('json')) {
+      p.error = `API-et svarte ikke med JSON (HTTP ${r.status}). Er api/track.js deployet?`;
+      return;
+    }
+    const d = await r.json();
     if (!d.ok) { p.error = d.error || 'Kunne ikke hente status'; return; }
     const changed = p.status && p.status !== d.status;
     p.error = '';
