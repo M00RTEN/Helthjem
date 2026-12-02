@@ -1,78 +1,244 @@
 <!DOCTYPE html>
 <html lang="no">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Min Sporing</title>
-    <style>
-        body { font-family: -apple-system, sans-serif; max-width: 600px; margin: auto; padding: 15px; background: #f0f2f5; }
-        .input-box { background: white; padding: 15px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        input { width: 100%; padding: 10px; margin-bottom: 8px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; }
-        button.add { width: 100%; padding: 12px; background: #ff5a00; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; }
-        .card { background: white; border-radius: 12px; margin-bottom: 15px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
-        .card-header { padding: 12px; display: flex; justify-content: space-between; align-items: center; background: #fff; cursor: pointer; }
-        .nick { font-weight: bold; font-size: 16px; }
-        .nr { font-size: 12px; color: #888; }
-        /* Dette er "vinduet" som viser HeltHjem */
-        .track-frame { width: 100%; height: 500px; border: none; display: none; border-top: 1px solid #eee; }
-        .active .track-frame { display: block; }
-        .delete { color: #ccc; border: none; background: none; font-size: 18px; padding: 5px; cursor: pointer; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#ff5a00">
+<title>Min Sporing</title>
+<style>
+:root{--bg:#eef1f5;--card:#fff;--ink:#1b2430;--mute:#6b7788;--line:#e3e8ee;--accent:#ff5a00;--ok:#1a8f4c;--okbg:#e2f5ea;--warn:#fff1e6}
+@media(prefers-color-scheme:dark){:root{--bg:#10151c;--card:#1a212b;--ink:#e8edf3;--mute:#8f9bad;--line:#2a3340;--okbg:#17372a;--warn:#3a2414}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:620px;margin:auto;padding:16px}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+h1{font-size:22px;margin:0}
+.sub{font-size:12px;color:var(--mute)}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ghost{background:none;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:13px}
+.add{display:grid;grid-template-columns:1fr 1.4fr auto;gap:8px;background:var(--card);padding:12px;border-radius:14px;margin-bottom:14px}
+input{width:100%;padding:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;font:inherit}
+.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 16px;font-weight:700}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.tabs{display:flex;background:var(--card);border-radius:10px;padding:3px}
+.tabs button{border:0;background:none;color:var(--mute);padding:6px 14px;border-radius:8px;font-size:14px}
+.tabs button[aria-pressed=true]{background:var(--accent);color:#fff}
+.bar input{flex:1}
+.card{background:var(--card);border-radius:14px;margin-bottom:10px;overflow:hidden}
+.head{display:flex;gap:10px;align-items:center;padding:12px 14px;cursor:pointer;width:100%;text-align:left;border:0;background:none;color:inherit}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--accent);flex:none}
+.delivered .dot{background:var(--ok)}
+.err .dot{background:var(--mute)}
+.main{flex:1;min-width:0}
+.nick{font-weight:700}
+.status{font-size:14px;margin-top:2px}
+.meta{font-size:12px;color:var(--mute)}
+.badge{font-size:12px;padding:3px 8px;border-radius:99px;background:var(--warn);color:var(--accent);white-space:nowrap}
+.delivered .badge{background:var(--okbg);color:var(--ok)}
+.body{display:none;border-top:1px solid var(--line);padding:12px 14px}
+.open .body{display:block}
+ol{list-style:none;margin:0 0 12px;padding:0 0 0 16px;border-left:2px solid var(--line)}
+li{position:relative;padding:0 0 12px 12px;font-size:14px}
+li::before{content:"";position:absolute;left:-23px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--line)}
+li:first-child::before{background:var(--accent)}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.empty{text-align:center;color:var(--mute);padding:36px 12px}
+.spin{animation:s .8s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+@media(max-width:480px){.add{grid-template-columns:1fr}.primary{padding:11px}}
+</style>
 </head>
 <body>
+<main>
+  <header>
+    <div><h1>Min Sporing</h1><div class="sub" id="updated">Ikke oppdatert ennå</div></div>
+    <button class="ghost" id="refreshAll">Oppdater alle</button>
+  </header>
 
-    <div class="input-box">
-        <input type="text" id="nickInput" placeholder="Hva er i pakken? (f.eks. Sko)">
-        <input type="text" id="trackInput" placeholder="Sporingsnummer...">
-        <button class="add" onclick="addPackage()">Legg til pakke</button>
+  <div class="add">
+    <input id="nick" placeholder="Hva er i pakken?" autocomplete="off">
+    <input id="nr" placeholder="Sporingsnummer" autocomplete="off" autocapitalize="characters">
+    <button class="primary" id="addBtn">Legg til</button>
+  </div>
+
+  <div class="bar">
+    <div class="tabs" role="group" aria-label="Filter">
+      <button data-tab="active" aria-pressed="true">Aktive</button>
+      <button data-tab="done" aria-pressed="false">Levert</button>
     </div>
+    <input id="q" type="search" placeholder="Søk">
+  </div>
 
-    <div id="packageList"></div>
+  <div id="list"></div>
 
-    <script>
-        let packages = JSON.parse(localStorage.getItem('myIframeTracks')) || [];
+  <div class="actions" style="margin-top:18px">
+    <button class="ghost" id="notif">Slå på varsler</button>
+    <button class="ghost" id="export">Eksporter</button>
+    <button class="ghost" id="import">Importer</button>
+    <input type="file" id="file" accept="application/json" hidden>
+  </div>
+</main>
 
-        function render() {
-            const list = document.getElementById('packageList');
-            list.innerHTML = '';
-            
-            packages.forEach((p, index) => {
-                const card = document.createElement('div');
-                card.className = 'card';
-                card.innerHTML = `
-                    <div class="card-header" onclick="this.parentElement.classList.toggle('active')">
-                        <div>
-                            <div class="nick">${p.nick || 'Pakke'}</div>
-                            <div class="nr">${p.nr}</div>
-                        </div>
-                        <button class="delete" onclick="event.stopPropagation(); removePackage(${index})">×</button>
-                    </div>
-                    <iframe class="track-frame" src="https://helthjem.no/sporing/${p.nr}" loading="lazy"></iframe>
-                `;
-                list.appendChild(card);
-            });
-            localStorage.setItem('myIframeTracks', JSON.stringify(packages));
-        }
+<script>
+const KEY = 'sporing.v2';
+const REFRESH_MS = 5 * 60 * 1000;
+let pkgs = load();
+let tab = 'active';
+let query = '';
+const $ = id => document.getElementById(id);
 
-        function addPackage() {
-            const nick = document.getElementById('nickInput').value;
-            const nr = document.getElementById('trackInput').value.trim();
-            if (nr) {
-                packages.unshift({ nick, nr });
-                document.getElementById('nickInput').value = '';
-                document.getElementById('trackInput').value = '';
-                render();
-            }
-        }
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(pkgs)); } catch {}
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function ago(ts) {
+  if (!ts) return 'aldri';
+  const m = Math.round((Date.now() - ts) / 60000);
+  return m < 1 ? 'nå' : m < 60 ? `${m} min siden` : `${Math.round(m / 60)} t siden`;
+}
 
-        function removePackage(index) {
-            if(confirm("Slette denne?")) {
-                packages.splice(index, 1);
-                render();
-            }
-        }
+function render() {
+  const list = $('list');
+  const q = query.toLowerCase();
+  const items = pkgs.filter(p => !!p.delivered === (tab === 'done') &&
+    (!q || (p.nick + p.nr + p.status).toLowerCase().includes(q)));
 
-        render();
-    </script>
+  if (!items.length) {
+    list.innerHTML = `<div class="empty">${tab === 'done' ? 'Ingen leverte pakker ennå.' : 'Ingen aktive pakker. Legg til et sporingsnummer ovenfor.'}</div>`;
+  } else {
+    list.innerHTML = items.map(p => `
+      <div class="card ${p.delivered ? 'delivered' : ''} ${p.error ? 'err' : ''} ${p.open ? 'open' : ''}" data-id="${esc(p.id)}">
+        <button class="head" data-act="toggle" aria-expanded="${!!p.open}">
+          <span class="dot"></span>
+          <span class="main">
+            <div class="nick">${esc(p.nick || 'Pakke')}</div>
+            <div class="status">${esc(p.error || p.status || 'Henter status…')}</div>
+            <div class="meta">${esc(p.nr)}${p.city ? ' · ' + esc(p.city) : ''}${p.time ? ' · ' + esc(p.time) : ''}</div>
+          </span>
+          <span class="badge">${p.delivered ? 'Levert' : p.error ? 'Ukjent' : 'Underveis'}</span>
+        </button>
+        <div class="body">
+          ${p.events?.length ? `<ol>${p.events.map(e => `
+            <li><strong>${esc(e.description)}</strong><div class="meta">${esc([e.city, e.time].filter(Boolean).join(' · '))}</div></li>`).join('')}</ol>` : ''}
+          <div class="meta" style="margin-bottom:8px">Sist sjekket ${ago(p.checked)}</div>
+          <div class="actions">
+            <button class="ghost" data-act="refresh">Oppdater</button>
+            <button class="ghost" data-act="rename">Gi nytt navn</button>
+            <button class="ghost" data-act="copy">Kopier nummer</button>
+            <a class="ghost" style="text-decoration:none" target="_blank" rel="noopener" href="https://helthjem.no/sporing/${encodeURIComponent(p.nr)}">Åpne hos Helthjem</a>
+            <button class="ghost" data-act="delete">Slett</button>
+          </div>
+        </div>
+      </div>`).join('');
+  }
+  const last = Math.max(0, ...pkgs.map(p => p.checked || 0));
+  $('updated').textContent = last ? `Sist oppdatert ${ago(last)}` : 'Ikke oppdatert ennå';
+}
+
+async function refresh(p) {
+  try {
+    const r = await fetch('/api/track?nummer=' + encodeURIComponent(p.nr));
+    const d = await r.json();
+    p.checked = Date.now();
+    if (!d.ok) { p.error = d.error || 'Kunne ikke hente status'; return; }
+    const changed = p.status && p.status !== d.status;
+    p.error = '';
+    Object.assign(p, { status: d.status, city: d.city, time: d.time, delivered: d.delivered, events: d.events });
+    if (changed) notify(p);
+  } catch {
+    p.checked = Date.now();
+    p.error = 'Ingen nettforbindelse';
+  }
+}
+
+async function refreshAll() {
+  const btn = $('refreshAll');
+  btn.disabled = true; btn.textContent = 'Oppdaterer…';
+  await Promise.all(pkgs.filter(p => !p.delivered).map(refresh));
+  save(); render();
+  btn.disabled = false; btn.textContent = 'Oppdater alle';
+}
+
+function notify(p) {
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(p.nick || 'Pakke', { body: p.status });
+  }
+}
+
+function add() {
+  const nr = $('nr').value.trim().replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9-]{6,40}$/.test(nr)) { $('nr').focus(); $('nr').setCustomValidity('x'); return alert('Sporingsnummeret ser ikke riktig ut.'); }
+  if (pkgs.some(p => p.nr === nr)) return alert('Du sporer allerede denne pakken.');
+  const p = { id: crypto.randomUUID(), nick: $('nick').value.trim(), nr, open: true };
+  pkgs.unshift(p);
+  $('nick').value = ''; $('nr').value = '';
+  tab = 'active'; syncTabs();
+  save(); render();
+  refresh(p).then(() => { save(); render(); });
+}
+
+function syncTabs() {
+  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
+}
+
+$('addBtn').onclick = add;
+$('nr').addEventListener('keydown', e => e.key === 'Enter' && add());
+$('refreshAll').onclick = refreshAll;
+$('q').oninput = e => { query = e.target.value; render(); };
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; syncTabs(); render(); });
+
+$('list').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-act]');
+  const card = e.target.closest('.card');
+  if (!btn || !card) return;
+  const p = pkgs.find(x => x.id === card.dataset.id);
+  if (!p) return;
+  switch (btn.dataset.act) {
+    case 'toggle': p.open = !p.open; break;
+    case 'refresh': btn.textContent = 'Henter…'; await refresh(p); break;
+    case 'rename': { const n = prompt('Nytt navn:', p.nick); if (n !== null) p.nick = n.trim(); break; }
+    case 'copy': try { await navigator.clipboard.writeText(p.nr); btn.textContent = 'Kopiert'; return; } catch { return; }
+    case 'delete': if (!confirm('Slette denne pakken?')) return; pkgs = pkgs.filter(x => x !== p); break;
+  }
+  save(); render();
+});
+
+$('notif').onclick = async () => {
+  if (!('Notification' in window)) return alert('Nettleseren støtter ikke varsler.');
+  const r = await Notification.requestPermission();
+  $('notif').textContent = r === 'granted' ? 'Varsler er på' : 'Varsler er blokkert';
+};
+if ('Notification' in window && Notification.permission === 'granted') $('notif').textContent = 'Varsler er på';
+
+$('export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(pkgs, null, 2)], { type: 'application/json' }));
+  a.download = 'sporing.json'; a.click();
+};
+$('import').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    if (!Array.isArray(data)) throw 0;
+    data.forEach(p => { if (p.nr && !pkgs.some(x => x.nr === p.nr)) pkgs.push({ ...p, id: crypto.randomUUID() }); });
+    save(); render();
+  } catch { alert('Filen kunne ikke leses.'); }
+};
+
+setInterval(() => document.visibilityState === 'visible' && refreshAll(), REFRESH_MS);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && pkgs.some(p => !p.delivered && Date.now() - (p.checked || 0) > REFRESH_MS)) refreshAll();
+});
+
+render();
+refreshAll();
+</script>
 </body>
 </html>
