@@ -83,6 +83,7 @@ li:first-child::before{background:var(--accent)}
 
   <div class="actions" style="margin-top:18px">
     <button class="ghost" id="notif">Slå på varsler</button>
+    <button class="ghost" id="test">Test varsel</button>
     <button class="ghost" id="wake">Hold skjermen våken</button>
     <button class="ghost" id="export">Eksporter</button>
     <button class="ghost" id="import">Importer</button>
@@ -101,6 +102,7 @@ let tab = 'active';
 let query = '';
 let busy = false;
 let blinkTimer = null;
+let testing = false;
 let wakeLock = null;
 
 function load() {
@@ -162,24 +164,26 @@ function render() {
 function renderBanner() {
   const unseen = pkgs.filter(p => p.unseen);
   const banner = $('banner');
-  if (!unseen.length) {
+  if (!unseen.length && !testing) {
     banner.hidden = true;
     stopBlink();
     return;
   }
-  $('bannerText').textContent = unseen.length === 1
-    ? `📦 Pakke levert: ${unseen[0].nick || unseen[0].nr}`
-    : `📦 ${unseen.length} pakker levert`;
+  $('bannerText').textContent = !unseen.length
+    ? '🔔 Test: slik ser et levert-varsel ut'
+    : unseen.length === 1
+      ? `📦 Pakke levert: ${unseen[0].nick || unseen[0].nr}`
+      : `📦 ${unseen.length} pakker levert`;
   banner.hidden = false;
-  startBlink();
+  startBlink(unseen.length ? '📦 Pakke levert!' : '🔔 Test');
 }
 
-function startBlink() {
+function startBlink(text) {
   if (blinkTimer) return;
   let on = false;
   blinkTimer = setInterval(() => {
     on = !on;
-    document.title = on ? '📦 Pakke levert!' : BASE_TITLE;
+    document.title = on ? text : BASE_TITLE;
   }, 1000);
 }
 
@@ -210,7 +214,7 @@ function deliveredAlert(p) {
   beep();
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
-      new Notification('Pakke levert', {
+      new Notification(p.test ? 'Test: pakke levert' : 'Pakke levert', {
         body: p.nick || p.nr,
         tag: 'levert-' + p.id,
         requireInteraction: true,
@@ -226,9 +230,11 @@ function notifyChange(p) {
 }
 
 $('bannerOk').onclick = () => {
+  testing = false;
   pkgs.forEach(p => { p.unseen = false; });
   save(); render();
 };
+
 
 
 async function refresh(p) {
@@ -285,7 +291,6 @@ function syncTabs() {
 }
 
 
-
 $('addBtn').onclick = add;
 $('nr').addEventListener('keydown', e => e.key === 'Enter' && add());
 $('refreshAll').onclick = refreshAll;
@@ -314,6 +319,16 @@ $('notif').onclick = async () => {
   $('notif').textContent = r === 'granted' ? 'Varsler er på' : 'Varsler er blokkert';
 };
 if ('Notification' in window && Notification.permission === 'granted') $('notif').textContent = 'Varsler er på';
+
+$('test').onclick = async () => {
+  if ('Notification' in window && Notification.permission === 'default') {
+    const r = await Notification.requestPermission();
+    $('notif').textContent = r === 'granted' ? 'Varsler er på' : 'Varsler er blokkert';
+  }
+  testing = true;
+  deliveredAlert({ id: 'test', nick: 'Testpakke', test: true });
+  render();
+};
 
 async function takeWakeLock() {
   try { wakeLock = await navigator.wakeLock.request('screen'); } catch { wakeLock = null; }
