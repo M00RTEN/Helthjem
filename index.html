@@ -46,9 +46,11 @@ li::before{content:"";position:absolute;left:-23px;top:5px;width:8px;height:8px;
 li:first-child::before{background:var(--accent)}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 .empty{text-align:center;color:var(--mute);padding:36px 12px}
-#banner{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--ok);color:#fff;padding:14px 16px;font-weight:700;animation:pulse 1s ease-in-out infinite}
+#banner{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;background:var(--ok);color:#fff;animation:pulse 1s ease-in-out infinite}
 #banner[hidden]{display:none}
-#banner button{background:#fff;color:var(--ok);border:0;border-radius:8px;padding:8px 14px;font-weight:700}
+#banner .big{font-size:clamp(44px,15vw,130px);font-weight:900;line-height:1;letter-spacing:.02em}
+#banner .who{font-size:clamp(18px,5vw,32px);font-weight:600;overflow-wrap:anywhere}
+#banner button{margin-top:14px;background:#fff;color:var(--ok);border:0;border-radius:12px;padding:14px 40px;font-size:20px;font-weight:800}
 @keyframes pulse{50%{filter:brightness(1.35)}}
 @media(prefers-reduced-motion:reduce){#banner{animation:none}}
 @media(max-width:480px){.add{grid-template-columns:1fr}.primary{padding:11px}}
@@ -56,7 +58,8 @@ li:first-child::before{background:var(--accent)}
 </head>
 <body>
 <div id="banner" role="alert" hidden>
-  <span id="bannerText"></span>
+  <div class="big" id="bannerTitle">PAKKE LEVERT</div>
+  <div class="who" id="bannerText"></div>
   <button id="bannerOk">OK</button>
 </div>
 <main>
@@ -167,15 +170,17 @@ function renderBanner() {
   if (!unseen.length && !testing) {
     banner.hidden = true;
     stopBlink();
+    stopRepeat();
     return;
   }
-  $('bannerText').textContent = !unseen.length
-    ? '🔔 Test: slik ser et levert-varsel ut'
-    : unseen.length === 1
-      ? `📦 Pakke levert: ${unseen[0].nick || unseen[0].nr}`
-      : `📦 ${unseen.length} pakker levert`;
+  const test = !unseen.length;
+  $('bannerTitle').textContent = unseen.length > 1 ? 'PAKKER LEVERT' : 'PAKKE LEVERT';
+  $('bannerText').textContent = test
+    ? '🔔 Dette er bare en test'
+    : unseen.length === 1 ? (unseen[0].nick || unseen[0].nr) : `${unseen.length} pakker er levert`;
   banner.hidden = false;
-  startBlink(unseen.length ? '📦 Pakke levert!' : '🔔 Test');
+  startBlink(test ? '🔔 Test' : '📦 Pakke levert!');
+  startRepeat();
 }
 
 function startBlink(text) {
@@ -208,10 +213,38 @@ function beep() {
   } catch {}
 }
 
+function speak(text) {
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'nb-NO';
+    setTimeout(() => synth.speak(u), 900); // etter pipene
+  } catch {}
+}
+
+function alarmSound(test) {
+  beep();
+  speak(test ? 'Dette er en test. Pakke levert.' : 'Pakke levert');
+}
+
+
+let repeatTimer = null;
+function startRepeat() {
+  if (repeatTimer) return;
+  repeatTimer = setInterval(() => alarmSound(!pkgs.some(p => p.unseen)), 20000);
+}
+function stopRepeat() {
+  clearInterval(repeatTimer);
+  repeatTimer = null;
+  try { window.speechSynthesis?.cancel(); } catch {}
+}
+
 function deliveredAlert(p) {
   p.unseen = true;
   try { navigator.vibrate?.([300, 150, 300, 150, 300]); } catch {}
-  beep();
+  alarmSound(p.test);
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
       new Notification(p.test ? 'Test: pakke levert' : 'Pakke levert', {
@@ -289,6 +322,7 @@ function add() {
 function syncTabs() {
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
 }
+
 
 
 $('addBtn').onclick = add;
