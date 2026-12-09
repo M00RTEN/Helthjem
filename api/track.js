@@ -1,24 +1,18 @@
-// Vercel serverless function: /api/track?nummer=XXXX
-// Henter sporing fra Helthjems GraphQL-endepunkt (uoffisielt, kan endre seg).
-
-const GRAPHQL_URL = process.env.TRACKING_API || 'https://services.helthjem.no/graphql';
+const ENDPOINT = process.env.TRACKING_API;
 
 const QUERY = `query GetTracking($parcelReference: String!) {
   getParcelTrackingDetails(parcelReference: $parcelReference) {
-    parcelReference
-    estimatedDelivery { message { content description } reason }
     events { createdAt location message { content description } }
-    noticeData { message title }
-    servicePoint { name postalArea }
-    shop { name }
+    servicePoint { name }
     status
-    statusProgressStep
   }
 }`;
 
+const DELIVERED = /levert|delivered|hentet|utlevert|picked.?up/i;
+
 function fmtTime(iso) {
   const d = new Date(iso);
-  if (isNaN(d)) return iso || '';
+  if (isNaN(d)) return '';
   return d.toLocaleString('nb-NO', {
     timeZone: 'Europe/Oslo',
     day: 'numeric',
@@ -28,32 +22,34 @@ function fmtTime(iso) {
   });
 }
 
-function normalizeEvent(e) {
-  return {
-    time: fmtTime(e.createdAt),
-    ts: e.createdAt ? Date.parse(e.createdAt) || 0 : 0,
-    description: e.message?.content || e.message?.description || '',
-    city: e.location || '',
-  };
+function fail(res, code, error) {
+  return res.status(code).json({ ok: false, error });
 }
 
 export default async function handler(req, res) {
-  const nr = String(req.query.nummer || '').trim();
-  if (!/^[A-Za-z0-9-]{6,40}$/.test(nr)) {
-    return res.status(400).json({ ok: false, error: 'Ugyldig sporingsnummer' });
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+
+  // Bare svar til kall fra vår egen side
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') {
+    return fail(res, 403, 'Ikke tillatt');
   }
 
+  const nr = String(req.query.nummer || '').trim();
+  if (!/^[A-Za-z0-9-]{6,40}$/.test(nr)) return fail(res, 400, 'Ugyldig sporingsnummer');
+  if (!ENDPOINT) return fail(res, 200, 'Tjenesten er ikke satt opp');
+
   try {
-    const r = await fetch(GRAPHQL_URL, {
+    const r = await fetch(ENDPOINT, {
       method: 'POST',
       signal: AbortSignal.timeout(8000),
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
         Origin: 'https://www.helthjem.no',
-        Referer: `https://www.helthjem.no/sporing/${encodeURIComponent(nr)}`,
-        'User-Agent':
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+        Referer: 'https://www.helthjem.no/',
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
       },
       body: JSON.stringify({
         operationName: 'GetTracking',
@@ -62,44 +58,33 @@ export default async function handler(req, res) {
       }),
     });
 
-    if (!r.ok) {
-      return res.status(200).json({ ok: false, error: `Helthjem svarte med feil (HTTP ${r.status})` });
-    }
+    if (!r.ok) return fail(res, 200, 'Kunne ikke hente status');
 
     const json = await r.json();
     const d = json?.data?.getParcelTrackingDetails;
+    if (!d) return fail(res, 200, 'Fant ikke pakken');
 
-    if (!d) {
-      const msg = json?.errors?.[0]?.message;
-      return res.status(200).json({
-        ok: false,
-        error: msg ? `Helthjem: ${msg}` : 'Fant ikke pakken hos Helthjem',
-      });
-    }
+    const events = (d.events || [])
+      .map(e => ({
+        ts: Date.parse(e.createdAt) || 0,
+        time: fmtTime(e.createdAt),
+        description: e.message?.content || e.message?.description || '',
+        city: e.location || '',
+      }))
+      .sort((a, b) => b.ts - a.ts);
 
-    // Nyeste først
-    const events = (d.events || []).map(normalizeEvent).sort((a, b) => b.ts - a.ts);
     const latest = events[0] || {};
-    const eta = d.estimatedDelivery?.message?.content;
-    const status = latest.description || d.status || 'Ingen status ennå';
 
-    const delivered = /levert|delivered|hentet|utlevert|picked.?up/i.test(`${d.status || ''} ${latest.description || ''}`);
-
-    res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=120');
+    res.setHeader('Cache-Control', 's-maxage=30, stale-while-revalidate=60');
     return res.status(200).json({
       ok: true,
-      status,
+      status: latest.description || d.status || 'Ingen status ennå',
       city: latest.city || d.servicePoint?.name || '',
       time: latest.time || '',
-      delivered,
-      shop: d.shop?.name || '',
-      eta: eta || '',
-      events: events.map(({ ts, ...e }) => e),
+      delivered: DELIVERED.test(`${d.status || ''} ${latest.description || ''}`),
+      events: events.map(({ ts, ...rest }) => rest),
     });
-  } catch (err) {
-    return res.status(200).json({
-      ok: false,
-      error: err.name === 'TimeoutError' ? 'Helthjem svarte ikke i tide' : 'Tjenesten er midlertidig utilgjengelig',
-    });
+  } catch {
+    return fail(res, 200, 'Tjenesten svarer ikke akkurat nå');
   }
 }
