@@ -146,6 +146,7 @@ function render() {
             <button class="ghost" data-act="refresh">Oppdater</button>
             <button class="ghost" data-act="rename">Gi nytt navn</button>
             <button class="ghost" data-act="copy">Kopier nummer</button>
+            <a class="ghost" style="text-decoration:none" target="_blank" rel="noopener noreferrer" href="https://helthjem.no/sporing/${encodeURIComponent(p.nr)}">Åpne hos Helthjem</a>
             <button class="ghost" data-act="delete">Slett</button>
           </div>
         </div>
@@ -156,7 +157,7 @@ function render() {
   renderBanner();
 }
 
-/* ---- Levert-varsel ---- */
+
 
 function renderBanner() {
   const unseen = pkgs.filter(p => p.unseen);
@@ -229,7 +230,6 @@ $('bannerOk').onclick = () => {
   save(); render();
 };
 
-/* ---- Henting ---- */
 
 async function refresh(p) {
   try {
@@ -284,7 +284,7 @@ function syncTabs() {
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
 }
 
-/* ---- Events ---- */
+
 
 $('addBtn').onclick = add;
 $('nr').addEventListener('keydown', e => e.key === 'Enter' && add());
@@ -340,7 +340,7 @@ $('file').onchange = async e => {
   } catch { alert('Filen kunne ikke leses.'); }
 };
 
-// Kjører også når fanen er i bakgrunnen, så varselet kommer uansett
+
 setInterval(refreshAll, REFRESH_MS);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
