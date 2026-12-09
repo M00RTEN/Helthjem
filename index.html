@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#ff5a00">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
 <title>Min Sporing</title>
 <style>
 :root{--bg:#eef1f5;--card:#fff;--ink:#1b2430;--mute:#6b7788;--line:#e3e8ee;--accent:#ff5a00;--ok:#1a8f4c;--okbg:#e2f5ea;--warn:#fff1e6}
@@ -44,13 +46,19 @@ li::before{content:"";position:absolute;left:-23px;top:5px;width:8px;height:8px;
 li:first-child::before{background:var(--accent)}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 .empty{text-align:center;color:var(--mute);padding:36px 12px}
-.spin{animation:s .8s linear infinite}
-@keyframes s{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+#banner{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--ok);color:#fff;padding:14px 16px;font-weight:700;animation:pulse 1s ease-in-out infinite}
+#banner[hidden]{display:none}
+#banner button{background:#fff;color:var(--ok);border:0;border-radius:8px;padding:8px 14px;font-weight:700}
+@keyframes pulse{50%{filter:brightness(1.35)}}
+@media(prefers-reduced-motion:reduce){#banner{animation:none}}
 @media(max-width:480px){.add{grid-template-columns:1fr}.primary{padding:11px}}
 </style>
 </head>
 <body>
+<div id="banner" role="alert" hidden>
+  <span id="bannerText"></span>
+  <button id="bannerOk">OK</button>
+</div>
 <main>
   <header>
     <div><h1>Min Sporing</h1><div class="sub" id="updated">Ikke oppdatert ennå</div></div>
@@ -75,6 +83,7 @@ li:first-child::before{background:var(--accent)}
 
   <div class="actions" style="margin-top:18px">
     <button class="ghost" id="notif">Slå på varsler</button>
+    <button class="ghost" id="wake">Hold skjermen våken</button>
     <button class="ghost" id="export">Eksporter</button>
     <button class="ghost" id="import">Importer</button>
     <input type="file" id="file" accept="application/json" hidden>
@@ -83,11 +92,16 @@ li:first-child::before{background:var(--accent)}
 
 <script>
 const KEY = 'sporing.v2';
-const REFRESH_MS = 5 * 60 * 1000;
+const REFRESH_MS = 60 * 1000;
+const BASE_TITLE = document.title;
+const $ = id => document.getElementById(id);
+
 let pkgs = load();
 let tab = 'active';
 let query = '';
-const $ = id => document.getElementById(id);
+let busy = false;
+let blinkTimer = null;
+let wakeLock = null;
 
 function load() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
@@ -132,7 +146,6 @@ function render() {
             <button class="ghost" data-act="refresh">Oppdater</button>
             <button class="ghost" data-act="rename">Gi nytt navn</button>
             <button class="ghost" data-act="copy">Kopier nummer</button>
-            <a class="ghost" style="text-decoration:none" target="_blank" rel="noopener" href="https://helthjem.no/sporing/${encodeURIComponent(p.nr)}">Åpne hos Helthjem</a>
             <button class="ghost" data-act="delete">Slett</button>
           </div>
         </div>
@@ -140,22 +153,104 @@ function render() {
   }
   const last = Math.max(0, ...pkgs.map(p => p.checked || 0));
   $('updated').textContent = last ? `Sist oppdatert ${ago(last)}` : 'Ikke oppdatert ennå';
+  renderBanner();
 }
+
+/* ---- Levert-varsel ---- */
+
+function renderBanner() {
+  const unseen = pkgs.filter(p => p.unseen);
+  const banner = $('banner');
+  if (!unseen.length) {
+    banner.hidden = true;
+    stopBlink();
+    return;
+  }
+  $('bannerText').textContent = unseen.length === 1
+    ? `📦 Pakke levert: ${unseen[0].nick || unseen[0].nr}`
+    : `📦 ${unseen.length} pakker levert`;
+  banner.hidden = false;
+  startBlink();
+}
+
+function startBlink() {
+  if (blinkTimer) return;
+  let on = false;
+  blinkTimer = setInterval(() => {
+    on = !on;
+    document.title = on ? '📦 Pakke levert!' : BASE_TITLE;
+  }, 1000);
+}
+
+function stopBlink() {
+  clearInterval(blinkTimer);
+  blinkTimer = null;
+  document.title = BASE_TITLE;
+}
+
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.25, 0.5].forEach(t => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = 880;
+      g.gain.value = 0.15;
+      o.connect(g); g.connect(ctx.destination);
+      o.start(ctx.currentTime + t);
+      o.stop(ctx.currentTime + t + 0.15);
+    });
+  } catch {}
+}
+
+function deliveredAlert(p) {
+  p.unseen = true;
+  try { navigator.vibrate?.([300, 150, 300, 150, 300]); } catch {}
+  beep();
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification('Pakke levert', {
+        body: p.nick || p.nr,
+        tag: 'levert-' + p.id,
+        requireInteraction: true,
+      });
+    } catch {}
+  }
+}
+
+function notifyChange(p) {
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { new Notification(p.nick || 'Pakke', { body: p.status }); } catch {}
+  }
+}
+
+$('bannerOk').onclick = () => {
+  pkgs.forEach(p => { p.unseen = false; });
+  save(); render();
+};
+
+/* ---- Henting ---- */
 
 async function refresh(p) {
   try {
     const r = await fetch('/api/track?nummer=' + encodeURIComponent(p.nr));
     p.checked = Date.now();
     if (!(r.headers.get('content-type') || '').includes('json')) {
-      p.error = `API-et svarte ikke med JSON (HTTP ${r.status}). Er api/track.js deployet?`;
+      p.error = 'Kunne ikke hente status';
       return;
     }
     const d = await r.json();
     if (!d.ok) { p.error = d.error || 'Kunne ikke hente status'; return; }
-    const changed = p.status && p.status !== d.status;
+
+    const known = !!p.status;
+    const changed = known && p.status !== d.status;
+    const justDelivered = known && !p.delivered && d.delivered;
+
     p.error = '';
     Object.assign(p, { status: d.status, city: d.city, time: d.time, delivered: d.delivered, events: d.events });
-    if (changed) notify(p);
+
+    if (justDelivered) deliveredAlert(p);
+    else if (changed) notifyChange(p);
   } catch {
     p.checked = Date.now();
     p.error = 'Ingen nettforbindelse';
@@ -163,22 +258,19 @@ async function refresh(p) {
 }
 
 async function refreshAll() {
+  if (busy) return;
+  busy = true;
   const btn = $('refreshAll');
   btn.disabled = true; btn.textContent = 'Oppdaterer…';
   await Promise.all(pkgs.filter(p => !p.delivered).map(refresh));
   save(); render();
   btn.disabled = false; btn.textContent = 'Oppdater alle';
-}
-
-function notify(p) {
-  if ('Notification' in window && Notification.permission === 'granted') {
-    new Notification(p.nick || 'Pakke', { body: p.status });
-  }
+  busy = false;
 }
 
 function add() {
   const nr = $('nr').value.trim().replace(/\s+/g, '');
-  if (!/^[A-Za-z0-9-]{6,40}$/.test(nr)) { $('nr').focus(); $('nr').setCustomValidity('x'); return alert('Sporingsnummeret ser ikke riktig ut.'); }
+  if (!/^[A-Za-z0-9-]{6,40}$/.test(nr)) { $('nr').focus(); return alert('Sporingsnummeret ser ikke riktig ut.'); }
   if (pkgs.some(p => p.nr === nr)) return alert('Du sporer allerede denne pakken.');
   const p = { id: crypto.randomUUID(), nick: $('nick').value.trim(), nr, open: true };
   pkgs.unshift(p);
@@ -191,6 +283,8 @@ function add() {
 function syncTabs() {
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
 }
+
+/* ---- Events ---- */
 
 $('addBtn').onclick = add;
 $('nr').addEventListener('keydown', e => e.key === 'Enter' && add());
@@ -208,7 +302,7 @@ $('list').addEventListener('click', async e => {
     case 'toggle': p.open = !p.open; break;
     case 'refresh': btn.textContent = 'Henter…'; await refresh(p); break;
     case 'rename': { const n = prompt('Nytt navn:', p.nick); if (n !== null) p.nick = n.trim(); break; }
-    case 'copy': try { await navigator.clipboard.writeText(p.nr); btn.textContent = 'Kopiert'; return; } catch { return; }
+    case 'copy': try { await navigator.clipboard.writeText(p.nr); btn.textContent = 'Kopiert'; } catch {} return;
     case 'delete': if (!confirm('Slette denne pakken?')) return; pkgs = pkgs.filter(x => x !== p); break;
   }
   save(); render();
@@ -220,6 +314,16 @@ $('notif').onclick = async () => {
   $('notif').textContent = r === 'granted' ? 'Varsler er på' : 'Varsler er blokkert';
 };
 if ('Notification' in window && Notification.permission === 'granted') $('notif').textContent = 'Varsler er på';
+
+async function takeWakeLock() {
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch { wakeLock = null; }
+}
+$('wake').onclick = async () => {
+  if (!('wakeLock' in navigator)) return alert('Nettleseren støtter ikke dette.');
+  if (wakeLock) { await wakeLock.release(); wakeLock = null; $('wake').textContent = 'Hold skjermen våken'; return; }
+  await takeWakeLock();
+  if (wakeLock) $('wake').textContent = 'Skjermen holdes våken';
+};
 
 $('export').onclick = () => {
   const a = document.createElement('a');
@@ -236,9 +340,12 @@ $('file').onchange = async e => {
   } catch { alert('Filen kunne ikke leses.'); }
 };
 
-setInterval(() => document.visibilityState === 'visible' && refreshAll(), REFRESH_MS);
+// Kjører også når fanen er i bakgrunnen, så varselet kommer uansett
+setInterval(refreshAll, REFRESH_MS);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && pkgs.some(p => !p.delivered && Date.now() - (p.checked || 0) > REFRESH_MS)) refreshAll();
+  if (document.visibilityState !== 'visible') return;
+  if (wakeLock) takeWakeLock();
+  if (pkgs.some(p => !p.delivered && Date.now() - (p.checked || 0) > REFRESH_MS)) refreshAll();
 });
 
 render();
