@@ -75,7 +75,7 @@ export default async function handler(req, res) {
 
     const latest = events[0] || {};
 
-    res.setHeader('Cache-Control', 's-maxage=30, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', 's-maxage=5, stale-while-revalidate=10');
     return res.status(200).json({
       ok: true,
       status: latest.description || d.status || 'Ingen status ennå',
